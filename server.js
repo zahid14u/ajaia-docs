@@ -114,5 +114,5 @@ async function createApp(store) {
   });
 }
 
-module.exports = { createApp, clean, textToHtml };
+module.exports = { createApp, makeStore, clean, textToHtml };
 if (require.main === module) makeStore().then(createApp).then(s => s.listen(process.env.PORT || 3000, () => console.log('Ajaia Docs running')));
