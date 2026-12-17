@@ -1,0 +1,307 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>Ajaia Docs</title>
+    <style>
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        font:
+          15px system-ui,
+          sans-serif;
+        background: #eef1f4;
+        color: #17212b;
+        display: grid;
+        grid-template-columns: 260px 1fr;
+        min-height: 100vh;
+      }
+      aside {
+        background: #fff;
+        padding: 16px;
+        border-right: 1px solid #d5dbe1;
+      }
+      main {
+        padding: 20px;
+        width: 100%;
+        max-width: 860px;
+        margin: auto;
+      }
+      button,
+      select,
+      input,
+      .up {
+        font: inherit;
+        padding: 6px 10px;
+        border: 1px solid #b9c3cc;
+        border-radius: 5px;
+        background: #fff;
+        color: inherit;
+        cursor: pointer;
+      }
+      .row {
+        display: flex;
+        gap: 6px;
+        flex-wrap: wrap;
+        margin-bottom: 10px;
+        align-items: center;
+      }
+      aside li button {
+        width: 100%;
+        text-align: left;
+        border: 0;
+      }
+      aside ul {
+        list-style: none;
+        padding: 0;
+      }
+      #title {
+        flex: 1;
+        font-size: 20px;
+        font-weight: 600;
+      }
+      #page {
+        background: #fff;
+        min-height: 65vh;
+        padding: 48px;
+        line-height: 1.6;
+        box-shadow: 0 1px 4px #0002;
+      }
+      [hidden] {
+        display: none !important;
+      }
+      @media (max-width: 700px) {
+        body {
+          display: block;
+        }
+        #page {
+          padding: 20px;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <aside>
+      <h2>Ajaia Docs</h2>
+      <div class="row">
+        <label
+          >Signed in as
+          <select id="user"></select
+        ></label>
+      </div>
+      <div class="row">
+        <button id="new">New document</button
+        ><label class="up"
+          >Import .txt or .md<input
+            id="file"
+            type="file"
+            accept=".txt,.md"
+            hidden
+        /></label>
+      </div>
+      <h3>My documents</h3>
+      <ul id="owned"></ul>
+      <h3>Shared with me</h3>
+      <ul id="shared"></ul>
+    </aside>
+    <main>
+      <p id="status" role="status">Create, import or open a document.</p>
+      <section id="editor" hidden>
+        <div class="row">
+          <input
+            id="title"
+            aria-label="Document title"
+            maxlength="120"
+          /><button id="save">Save</button>
+        </div>
+        <div class="row" id="share">
+          <select id="who" aria-label="Share with"></select
+          ><button id="shareBtn">Share</button><span id="access"></span>
+        </div>
+        <div class="row" id="tools">
+          <button data-c="bold"><b>Bold</b></button
+          ><button data-c="italic"><i>Italic</i></button
+          ><button data-c="underline"><u>Underline</u></button>
+          <button data-c="formatBlock" data-v="h1">Heading 1</button
+          ><button data-c="formatBlock" data-v="h2">Heading 2</button
+          ><button data-c="formatBlock" data-v="p">Normal</button>
+          <button data-c="insertUnorderedList">Bullets</button
+          ><button data-c="insertOrderedList">Numbers</button>
+        </div>
+        <div
+          id="page"
+          contenteditable="true"
+          role="textbox"
+          aria-multiline="true"
+          aria-label="Document body"
+        ></div>
+      </section>
+    </main>
+    <script>
+      const $ = (id) => document.getElementById(id);
+      let me = "alice",
+        users = [],
+        cur = null,
+        dirty = false,
+        timer,
+        chain = Promise.resolve();
+      const status = (t) => ($("status").textContent = t);
+      async function api(url, method = "GET", body) {
+        const r = await fetch(url, {
+          method,
+          headers: { "x-user-id": me, "content-type": "application/json" },
+          body: body && JSON.stringify(body),
+        });
+        const d = await r.json();
+        if (!r.ok) throw Error(d.error);
+        return d;
+      }
+      function save() {
+        clearTimeout(timer);
+        return (chain = chain.then(async () => {
+          if (!cur || !dirty) return;
+          dirty = false;
+          status("Saving…");
+          try {
+            const d = await api("/api/docs/" + cur.id, "PUT", {
+              title: cur.owner === me ? $("title").value : undefined,
+              content: $("page").innerHTML,
+              version: cur.version,
+            });
+            cur.version = d.version;
+            status("Saved");
+            await list();
+          } catch (e) {
+            dirty = true;
+            status("Not saved: " + e.message);
+          }
+        }));
+      }
+      async function leave() {
+        await save();
+        if (dirty && !confirm("Discard unsaved changes?")) return false;
+        dirty = false;
+        return true;
+      }
+      async function list() {
+        const d = await api("/api/docs");
+        for (const key of ["owned", "shared"]) {
+          $(key).replaceChildren(
+            ...d[key].map((doc) => {
+              const li = document.createElement("li"),
+                b = document.createElement("button");
+              b.textContent =
+                doc.title +
+                (key === "shared" ? " (from " + doc.owner + ")" : "");
+              b.onclick = () => run(() => open(doc.id));
+              li.append(b);
+              return li;
+            }),
+          );
+          if (!d[key].length) $(key).textContent = "None yet";
+        }
+      }
+      function access() {
+        $("access").textContent = cur.sharedWith.length
+          ? "Shared with " +
+            cur.sharedWith
+              .map((id) => users.find((u) => u.id === id).name)
+              .join(", ")
+          : "Private";
+      }
+      async function open(id) {
+        if (!(await leave())) return;
+        cur = await api("/api/docs/" + id);
+        $("editor").hidden = false;
+        $("title").value = cur.title;
+        $("page").innerHTML = cur.content;
+        $("title").readOnly = cur.owner !== me;
+        $("share").hidden = cur.owner !== me;
+        access();
+        status("Opened");
+      }
+      const run = (f) => f().catch((e) => status(e.message));
+      const changed = () => {
+        dirty = true;
+        status("Unsaved changes");
+        clearTimeout(timer);
+        timer = setTimeout(save, 1500);
+      };
+      $("page").oninput = $("title").oninput = changed;
+      $("save").onclick = save;
+      document.onkeydown = (e) => {
+        if ((e.ctrlKey || e.metaKey) && e.key === "s") {
+          e.preventDefault();
+          save();
+        }
+      };
+      document.querySelectorAll("[data-c]").forEach((b) => {
+        b.onmousedown = (e) => e.preventDefault();
+        b.onclick = () => {
+          $("page").focus();
+          document.execCommand(b.dataset.c, false, b.dataset.v);
+          changed();
+        };
+      });
+      $("new").onclick = () =>
+        run(async () => {
+          if (!(await leave())) return;
+          const d = await api("/api/docs", "POST", {});
+          await list();
+          await open(d.id);
+        });
+      $("file").onchange = (e) =>
+        run(async () => {
+          const f = e.target.files[0];
+          e.target.value = "";
+          if (!f || !(await leave())) return;
+          if (f.size > 200000) throw Error("File must be under 200 KB");
+          const d = await api("/api/import", "POST", {
+            filename: f.name,
+            text: await f.text(),
+          });
+          await list();
+          await open(d.id);
+        });
+      $("shareBtn").onclick = () =>
+        run(async () => {
+          const d = await api("/api/docs/" + cur.id + "/share", "POST", {
+            userId: $("who").value,
+          });
+          cur.sharedWith = d.sharedWith;
+          access();
+          status("Access granted");
+        });
+      async function switchUser(id) {
+        me = id;
+        cur = null;
+        $("editor").hidden = true;
+        $("who").replaceChildren(
+          ...users
+            .filter((u) => u.id !== me)
+            .map((u) => new Option(u.name, u.id)),
+        );
+        await list();
+        status("Create, import or open a document.");
+      }
+      $("user").onchange = (e) =>
+        run(async () => {
+          if (await leave()) await switchUser(e.target.value);
+          else e.target.value = me;
+        });
+      window.onbeforeunload = (e) => {
+        if (dirty) e.preventDefault();
+      };
+      run(async () => {
+        users = await api("/api/users");
+        $("user").replaceChildren(
+          ...users.map((u) => new Option(u.name, u.id)),
+        );
+        await switchUser("alice");
+      });
+    </script>
+  </body>
+</html>
